@@ -1,17 +1,38 @@
 """QTreeView de tarefas com atalhos de edição e editores por coluna."""
 from __future__ import annotations
 
-from PySide6.QtCore import QEvent, QModelIndex, Qt, Signal
-from PySide6.QtWidgets import (QAbstractItemView, QDateEdit, QSpinBox, QStyledItemDelegate,
-                               QTreeView)
+from PySide6.QtCore import QEvent, QModelIndex, QStringListModel, Qt, Signal
+from PySide6.QtWidgets import (QAbstractItemView, QCompleter, QDateEdit, QLineEdit, QSpinBox,
+                               QStyledItemDelegate, QTreeView)
 
 from .task_model import COL, TaskRole
 
 
+class ListCompleter(QCompleter):
+    """Completa só o último item de uma lista separada por vírgulas."""
+
+    def splitPath(self, path: str) -> list[str]:
+        return [path.split(",")[-1].strip()]
+
+    def pathFromIndex(self, index) -> str:
+        text = self.widget().text()
+        head = text.rsplit(",", 1)[0] + ", " if "," in text else ""
+        return head + super().pathFromIndex(index)
+
+
 class TaskDelegate(QStyledItemDelegate):
-    """Editores: calendário para datas e 0–100 para % concluído."""
+    """Editores: calendário para datas, 0–100 para % concluído e
+    autocompletar com os recursos já existentes no projeto."""
 
     def createEditor(self, parent, option, index: QModelIndex):
+        if index.column() == COL["resources"]:
+            editor = QLineEdit(parent)
+            names = sorted({r for t in index.model().project().walk() for r in t.resources},
+                           key=str.lower)
+            completer = ListCompleter(QStringListModel(names, editor), editor)
+            completer.setCaseSensitivity(Qt.CaseInsensitive)
+            editor.setCompleter(completer)
+            return editor
         if index.column() in (COL["start"], COL["finish"]):
             editor = QDateEdit(parent)
             editor.setCalendarPopup(True)

@@ -171,6 +171,9 @@ def _convert_task(jtask: Any) -> Task:
     )
     if task.id is not None:
         task.id = int(task.id)
+    ctype = _safe(jtask, "getConstraintType")
+    if ctype is not None and str(ctype.name()) in ("START_NO_EARLIER_THAN", "MUST_START_ON"):
+        task.constraint_start = _to_datetime(_safe(jtask, "getConstraintDate"))
 
     for assignment in _safe(jtask, "getResourceAssignments", []) or []:
         resource = _safe(assignment, "getResource")

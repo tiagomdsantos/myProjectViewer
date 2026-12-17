@@ -37,6 +37,8 @@ class Task:
     duration: str = ""  # texto exibido, ex.: "5 dias"
     duration_days: Optional[float] = None  # duração em dias úteis (para edição)
     percent_complete: float = 0.0
+    #: restrição "Não iniciar antes de" (SNET); definida ao digitar o início
+    constraint_start: Optional[datetime] = None
     milestone: bool = False
     summary: bool = False
     critical: bool = False

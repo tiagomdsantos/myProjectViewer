@@ -6,11 +6,12 @@ from datetime import date, datetime
 from pathlib import Path
 from typing import Optional
 
-from PySide6.QtCore import QModelIndex, QSettings, Qt
+from PySide6.QtCore import QEvent, QModelIndex, QSettings, Qt
 from PySide6.QtGui import QAction, QKeySequence
 from PySide6.QtWidgets import (QAbstractItemView, QApplication, QDockWidget, QFileDialog,
                                QHBoxLayout, QHeaderView, QLabel, QLineEdit, QMainWindow,
-                               QMessageBox, QScrollBar, QSplitter, QTextBrowser, QToolBar,
+                               QMessageBox, QScrollBar, QPlainTextEdit, QSplitter, QToolBar,
+                               QVBoxLayout,
                                QWidget)
 
 from .. import APP_NAME, __version__
@@ -40,6 +41,8 @@ class MainWindow(QMainWindow):
         self.model = TaskTreeModel()
         self.model.modifiedChanged.connect(lambda _: self._update_title())
         self.model.projectEdited.connect(self._on_project_edited)
+        self.model.editError.connect(
+            lambda msg: QMessageBox.warning(self, "Edição não aplicada", msg))
         self.tree = TaskTreeView()
         self.tree.setModel(self.model)
         self.tree.indentRequested.connect(self.indent_task)
@@ -49,7 +52,8 @@ class MainWindow(QMainWindow):
         self.tree.setUniformRowHeights(True)
         self.tree.setAlternatingRowColors(True)
         self.tree.setSelectionBehavior(QAbstractItemView.SelectRows)
-        self.tree.setSelectionMode(QAbstractItemView.SingleSelection)
+        # seleção múltipla (Ctrl/Shift + clique) para vincular várias tarefas
+        self.tree.setSelectionMode(QAbstractItemView.ExtendedSelection)
         self.tree.setTreePosition(COL["name"])
         self.tree.setHorizontalScrollBarPolicy(Qt.ScrollBarAlwaysOn)
         self.tree.setVerticalScrollBarPolicy(Qt.ScrollBarAlwaysOff)
@@ -86,11 +90,25 @@ class MainWindow(QMainWindow):
         self.setCentralWidget(container)
 
         # --- painel de notas -------------------------------------------------
-        self.notes = QTextBrowser()
-        self.notes.setOpenExternalLinks(True)
+        # Cabeçalho com os dados da tarefa + texto das notas, editável. A nota
+        # é gravada ao sair do campo, ao trocar de tarefa ou ao salvar.
+        self.notes_header = QLabel()
+        self.notes_header.setTextFormat(Qt.RichText)
+        self.notes_header.setWordWrap(True)
+        self.notes_header.setContentsMargins(4, 4, 4, 0)
+        self.notes = QPlainTextEdit()
+        self.notes.setPlaceholderText("Escreva aqui as notas da tarefa...")
+        self.notes.installEventFilter(self)
+        self._notes_task: Optional[Task] = None
+        panel = QWidget()
+        panel_layout = QVBoxLayout(panel)
+        panel_layout.setContentsMargins(0, 0, 0, 0)
+        panel_layout.setSpacing(2)
+        panel_layout.addWidget(self.notes_header)
+        panel_layout.addWidget(self.notes, 1)
         self.notes_dock = QDockWidget("Notas da tarefa", self)
         self.notes_dock.setObjectName("notes_dock")
-        self.notes_dock.setWidget(self.notes)
+        self.notes_dock.setWidget(panel)
         self.addDockWidget(Qt.BottomDockWidgetArea, self.notes_dock)
         self.resizeDocks([self.notes_dock], [200], Qt.Vertical)
 
@@ -146,6 +164,9 @@ class MainWindow(QMainWindow):
         self.act_indent = act("&Indentar (rebaixar)\tTab", self.indent_task)
         self.act_outdent = act("Rec&uar (promover)\tShift+Tab", self.outdent_task)
         self.act_toggle_milestone = act("Converter em marco / tarefa", self.toggle_milestone)
+        self.act_link = act("&Vincular tarefas selecionadas", self.link_tasks, "Ctrl+F2")
+        self.act_unlink = act("Desvi&ncular tarefas", self.unlink_tasks, "Ctrl+Shift+F2")
+        self.act_reschedule = act("Reagendar projeto inteiro", self.reschedule_all, "F9")
         self.act_rename = act("Renomear tarefa\tF2", self._edit_name)
         self.act_sample = act("Abrir projeto de &exemplo", self.open_sample)
         self.act_quit = act("&Sair", self.close, QKeySequence.Quit)
@@ -185,7 +206,8 @@ class MainWindow(QMainWindow):
         m = mb.addMenu("E&ditar")
         for a in (self.act_undo, self.act_redo, None, self.act_insert, self.act_milestone_new,
                   self.act_delete, None, self.act_indent, self.act_outdent, None,
-                  self.act_rename, self.act_toggle_milestone):
+                  self.act_rename, self.act_toggle_milestone, None,
+                  self.act_link, self.act_unlink, self.act_reschedule):
             m.addSeparator() if a is None else m.addAction(a)
 
         m = mb.addMenu("&Exibir")
@@ -283,6 +305,7 @@ class MainWindow(QMainWindow):
             self.insert_task()
 
     def save(self) -> bool:
+        self._commit_notes()
         if self._path.lower().endswith(".xml"):
             return self._write(self._path)
         return self.save_as()
@@ -320,6 +343,7 @@ class MainWindow(QMainWindow):
 
     def _confirm_discard(self) -> bool:
         """Pergunta o que fazer com alterações não salvas. False = cancelar."""
+        self._commit_notes()
         if not self.model.is_modified():
             return True
         answer = QMessageBox.question(
@@ -424,7 +448,8 @@ class MainWindow(QMainWindow):
         if not can(project, current):
             self.statusBar().showMessage(message, 3000)
             return
-        self.model.run(label, lambda p: fn(p, current))
+        # vínculos herdados do resumo mudam: reagenda a tarefa movida
+        self.model.run(label, lambda p: (fn(p, current), editing.reschedule(p, [current])))
         self._select(current)
 
     def toggle_milestone(self) -> None:
@@ -433,7 +458,42 @@ class MainWindow(QMainWindow):
             return
         on = not current.milestone
         self.model.run("Converter em marco" if on else "Converter em tarefa",
-                       lambda p: (editing.set_milestone(current, on), editing.refresh(p)))
+                       lambda p: (editing.set_milestone(current, on),
+                                  editing.reschedule(p, [current])))
+        self._select(current)
+
+    def _selected_tasks(self) -> list[Task]:
+        """Tarefas selecionadas, na ordem em que aparecem no cronograma."""
+        rows = {i.data(TaskRole).uid for i in self.tree.selectionModel().selectedRows(0)}
+        return [t for t in self.model.project().walk() if t.uid in rows]
+
+    def link_tasks(self) -> None:
+        tasks = self._selected_tasks()
+        if len(tasks) < 2:
+            self.statusBar().showMessage(
+                "Selecione duas ou mais tarefas (Ctrl ou Shift + clique) para vincular.", 4000)
+            return
+        current = self._current()
+        uids = [t.uid for t in tasks]
+        n = self.model.run("Vincular tarefas", lambda p: editing.link_tasks(
+            p, [p.task_by_uid(u) for u in uids]))
+        self._select(current)
+        self.statusBar().showMessage(f"{n} vínculo(s) criado(s).", 3000)
+
+    def unlink_tasks(self) -> None:
+        tasks = self._selected_tasks()
+        if not tasks:
+            return
+        current = self._current()
+        uids = [t.uid for t in tasks]
+        n = self.model.run("Desvincular tarefas", lambda p: editing.unlink_tasks(
+            p, [p.task_by_uid(u) for u in uids]))
+        self._select(current)
+        self.statusBar().showMessage(f"{n} vínculo(s) removido(s).", 3000)
+
+    def reschedule_all(self) -> None:
+        current = self._current()
+        self.model.run("Reagendar projeto", lambda p: editing.reschedule(p))
         self._select(current)
 
     def _edit_name(self) -> None:
@@ -495,6 +555,7 @@ class MainWindow(QMainWindow):
         self.tree.scrollTo(idx, QAbstractItemView.PositionAtCenter)
 
     def _on_current_changed(self, current: QModelIndex, _previous: QModelIndex) -> None:
+        self._commit_notes()  # nota da tarefa anterior
         task = current.data(TaskRole) if current.isValid() else None
         self._show_notes(task)
         if task is not None and self.act_follow.isChecked():
@@ -547,8 +608,11 @@ class MainWindow(QMainWindow):
         self.statusBar().showMessage(f"Nenhuma tarefa encontrada para '{text}'", 3000)
 
     def _show_notes(self, task: Optional[Task]) -> None:
+        self._notes_task = task
+        self.notes.setEnabled(task is not None)
         if task is None:
-            self.notes.setHtml("<i>Selecione uma tarefa para ver as notas.</i>")
+            self.notes_header.setText("<i>Selecione uma tarefa para ver as notas.</i>")
+            self.notes.setPlainText("")
             return
         fmt = "%d/%m/%Y %H:%M"
         info = []
@@ -561,13 +625,13 @@ class MainWindow(QMainWindow):
         info.append(f"{task.percent_complete:.0f}% concluído")
         if task.resources:
             info.append("Recursos: " + ", ".join(task.resources))
-        body = (html.escape(task.notes).replace("\n", "<br>") if task.has_notes
-                else "<i style='color:gray'>Esta tarefa não possui notas.</i>")
         kind = " (marco)" if task.milestone else " (resumo)" if task.summary else ""
-        self.notes.setHtml(
-            f"<h3 style='margin:0'>{task.id or ''} – {html.escape(task.name)}{kind}</h3>"
-            f"<p style='color:gray;margin-top:2px'>{html.escape('  |  '.join(info))}</p>"
-            f"<hr><div>{body}</div>")
+        self.notes_header.setText(
+            f"<b>{task.id or ''} – {html.escape(task.name)}{kind}</b><br>"
+            f"<span style='color:gray'>{html.escape('  |  '.join(info))}</span>")
+        # não reescreve o texto enquanto o usuário digita (evita pular o cursor)
+        if self.notes.toPlainText() != task.notes:
+            self.notes.setPlainText(task.notes)
 
     def _about(self) -> None:
         QMessageBox.about(
@@ -585,7 +649,22 @@ class MainWindow(QMainWindow):
     def dropEvent(self, event) -> None:
         self.open_file(event.mimeData().urls()[0].toLocalFile())
 
+    def eventFilter(self, obj, event) -> bool:
+        if obj is self.notes and event.type() == QEvent.FocusOut:
+            self._commit_notes()
+        return super().eventFilter(obj, event)
+
+    def _commit_notes(self) -> None:
+        """Grava no projeto o texto do painel de notas, se mudou."""
+        task = self._notes_task
+        if task is None or not any(t is task for t in self.model.project().walk()):
+            return
+        text = self.notes.toPlainText()
+        if text != task.notes:
+            self.model.set_notes(task, text)
+
     def closeEvent(self, event) -> None:
+        self._commit_notes()
         if not self._confirm_discard():
             event.ignore()
             return

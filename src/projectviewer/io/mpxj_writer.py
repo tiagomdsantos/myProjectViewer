@@ -29,6 +29,16 @@ def _ldt(dt: datetime | None) -> Any:
     return LocalDateTime.of(dt.year, dt.month, dt.day, dt.hour, dt.minute)
 
 
+def _linked(task: Task) -> bool:
+    """Tem predecessoras próprias ou herdadas de algum resumo?"""
+    node = task
+    while node is not None:
+        if node.predecessors:
+            return True
+        node = node.parent
+    return False
+
+
 def write_mspdi(project: Project, path: str | os.PathLike) -> None:
     ensure_jvm()
     from java.lang import Integer  # type: ignore
@@ -65,11 +75,14 @@ def write_mspdi(project: Project, path: str | os.PathLike) -> None:
         jt.setSummary(bool(task.children))
         if task.notes:
             jt.setNotes(task.notes)
-        if not task.children and task.start:
-            # Mantém as datas ao abrir no MS Project (agendamento automático
-            # moveria tarefas sem predecessoras para o início do projeto).
+        snet = task.constraint_start
+        if snet is None and not task.children and task.start and not _linked(task):
+            # Sem vínculos nem restrição o MS Project levaria a tarefa para o
+            # início do projeto; a restrição mantém a data que ela tem aqui.
+            snet = task.start
+        if snet is not None and not task.children:
             jt.setConstraintType(ConstraintType.START_NO_EARLIER_THAN)
-            jt.setConstraintDate(_ldt(task.start))
+            jt.setConstraintDate(_ldt(snet))
         for name in task.resources:
             if name not in resources:
                 r = pf.addResource()

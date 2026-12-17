@@ -15,6 +15,14 @@ MS Project: `.mpp`, `.mpt`, `.mpx` e MSPDI `.xml`.
   % concluído na própria tabela (duplo clique, F2 ou começar a digitar),
   desfazer/refazer (Ctrl+Z / Ctrl+Y). Tarefas com subtarefas viram resumo
   automaticamente.
+- Vínculos: digite as predecessoras na coluna (`2`, `3II+1 dia`, `4TT-2d`,
+  tipos TI/II/TT/IT) ou selecione várias tarefas (Ctrl/Shift + clique) e use
+  Ctrl+F2 para vincular e Ctrl+Shift+F2 para desvincular. As sucessoras são
+  reagendadas o mais cedo possível; vínculos em resumos valem para as
+  subtarefas; referências circulares são recusadas. Digitar um início cria a
+  restrição "Não iniciar antes de". F9 reagenda o projeto inteiro.
+- Recursos: coluna editável (nomes separados por vírgula, com autocompletar)
+- Notas: edite direto no painel de notas
 - Salvar em XML do MS Project (Ctrl+S); o MS Project abre esse arquivo e pode
   salvá-lo como .mpp. Calendário usado nas edições: seg–sex, 08h–17h.
 
@@ -76,6 +84,6 @@ Para entregar sem exigir instalação de Python ou Java:
 
 ## Próximos passos
 
-- Vínculos entre tarefas (editar predecessoras) e reagendamento automático
-- Edição de notas e recursos
+- Criar vínculos arrastando entre barras no Gantt
+- Calendário do arquivo (feriados, jornadas diferentes) no reagendamento
 - Calendários de trabalho, linha de base, colunas configuráveis, impressão/PDF

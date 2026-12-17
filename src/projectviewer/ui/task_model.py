@@ -1,6 +1,7 @@
 """Modelo Qt (árvore) que expõe as tarefas do projeto para a QTreeView."""
 from __future__ import annotations
 
+import re
 from datetime import datetime
 from typing import Any, Callable, Optional
 
@@ -27,8 +28,18 @@ COL = {key: i for i, (key, _) in enumerate(COLUMNS)}
 
 TaskRole = Qt.UserRole + 1
 
-EDITABLE = {"name", "duration", "start", "finish", "pct"}
-EDITABLE_SUMMARY = {"name"}  # datas/duração/% de resumos são calculados
+EDITABLE = {"name", "duration", "start", "finish", "pct", "preds", "resources"}
+EDITABLE_SUMMARY = {"name", "preds"}  # datas/duração/% de resumos são calculados
+
+
+def parse_resources(text: str) -> list[str]:
+    """"Ana, Bruno; Carla" -> ["Ana", "Bruno", "Carla"] (sem repetições)."""
+    out: list[str] = []
+    for part in re.split(r"[;,]", text):
+        name = " ".join(part.split())
+        if name and name.lower() not in (n.lower() for n in out):
+            out.append(name)
+    return out
 
 
 class TaskTreeModel(QAbstractItemModel):
@@ -36,6 +47,8 @@ class TaskTreeModel(QAbstractItemModel):
     modifiedChanged = Signal(bool)
     #: emitido após qualquer alteração (para o Gantt e a barra de status)
     projectEdited = Signal()
+    #: mensagem para o usuário quando uma edição é recusada
+    editError = Signal(str)
 
     def __init__(self, project: Optional[Project] = None, parent=None):
         super().__init__(parent)
@@ -170,6 +183,18 @@ class TaskTreeModel(QAbstractItemModel):
                 return False
         elif key == "pct":
             value = min(max(float(value), 0.0), 100.0)
+        elif key == "preds":
+            try:
+                value = editing.parse_predecessors(self._project, task, str(value))
+            except ValueError as exc:
+                self.editError.emit(str(exc))
+                return False
+            if value == task.predecessors:
+                return False
+        elif key == "resources":
+            value = parse_resources(str(value))
+            if value == task.resources:
+                return False
 
         self.history.record(f"Editar {COLUMNS[index.column()][1].lower()}", self._project)
         if key == "name":
@@ -182,17 +207,32 @@ class TaskTreeModel(QAbstractItemModel):
             editing.set_finish(task, value)
         elif key == "pct":
             task.percent_complete = value
-        editing.refresh(self._project)
+        elif key == "preds":
+            task.predecessors = value
+        elif key == "resources":
+            task.resources = value
+        if key in ("duration", "start", "finish", "preds"):
+            editing.reschedule(self._project, [task])
+        else:
+            editing.refresh(self._project)
+        self._changed()
+        return True
 
-        # a linha e seus resumos (ancestrais) podem ter mudado
+    def set_notes(self, task: Task, text: str) -> bool:
+        if text == task.notes:
+            return False
+        self.history.record("Editar notas", self._project)
+        task.notes = text
+        self._changed()
+        return True
+
+    def _changed(self) -> None:
+        """Avisa a view que qualquer linha pode ter mudado (reagendamento)."""
         last = self.columnCount() - 1
-        node: Optional[Task] = task
-        while node is not None:
-            self.dataChanged.emit(self.index_for_task(node, 0), self.index_for_task(node, last))
-            node = node.parent
+        for t in self._project.walk():
+            self.dataChanged.emit(self.index_for_task(t, 0), self.index_for_task(t, last))
         self.set_modified(True)
         self.projectEdited.emit()
-        return True
 
     def data(self, index: QModelIndex, role: int = Qt.DisplayRole) -> Any:
         task = self.task(index)
@@ -213,6 +253,11 @@ class TaskTreeModel(QAbstractItemModel):
                 return int(round(task.percent_complete))
             return self._display(task, key)
         if role == Qt.ToolTipRole:
+            if key == "preds":
+                return ("Ex.: 2;3II+1 dia;5TT-2d\nTI = término-início, II = início-início,\n"
+                        "TT = término-término, IT = início-término")
+            if key == "resources":
+                return "Nomes separados por vírgula. Ex.: Ana, Bruno"
             if key == "notes" and task.has_notes:
                 return task.notes[:500]
             if key == "name":
@@ -252,8 +297,8 @@ class TaskTreeModel(QAbstractItemModel):
                 if pid is None:
                     continue
                 text = str(pid)
-                if dep.type.value != "TI" or dep.lag:
-                    text += dep.type.value + dep.lag.replace(" ", "")
+                if dep.type.value != "TI" or dep.lag_days:
+                    text += dep.type.value + editing.format_lag(dep.lag_days)
                 parts.append(text)
             return ";".join(parts)
         if key == "resources":

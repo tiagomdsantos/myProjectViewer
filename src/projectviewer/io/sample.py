@@ -3,6 +3,7 @@ from __future__ import annotations
 
 from datetime import datetime, timedelta
 
+from ..editing import format_days
 from ..model import Dependency, LinkType, Project, Task
 
 
@@ -17,7 +18,7 @@ def sample_project() -> Project:
 
     def task(name, start, days, pct=0, notes="", res=(), preds=(), crit=False):
         return Task(uid=next(uid), id=next(tid), name=name, start=_d(start),
-                    finish=_d(start + days - 1, 17), duration=f"{days} dias", duration_days=days,
+                    finish=_d(start + days - 1, 17), duration=format_days(days), duration_days=days,
                     percent_complete=pct, notes=notes, resources=list(res),
                     predecessors=[Dependency(u, LinkType.FS) for u in preds],
                     critical=crit)
