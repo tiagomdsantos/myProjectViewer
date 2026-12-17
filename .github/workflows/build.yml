@@ -90,6 +90,9 @@ jobs:
         with:
           path: dist
           merge-multiple: true
+          # Sem isso o pacote do Windows (.zip) seria extraído para uma pasta
+          # e ficaria de fora da Release.
+          skip-decompress: true
 
       - name: Criar Release com os pacotes
         uses: softprops/action-gh-release@v3
