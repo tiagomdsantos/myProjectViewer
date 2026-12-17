@@ -1,0 +1,98 @@
+# Testa o projeto e gera os pacotes para Linux e Windows (com Java embutido).
+#
+# - push na main/master ou execução manual: testes + pacotes como artefatos da
+#   execução (aba Actions > execução > "Artifacts")
+# - pull request: só os testes
+# - tag v* (ex.: git tag v0.1.0 && git push origin v0.1.0): também cria uma
+#   Release no GitHub com os dois pacotes anexados
+name: Testes e pacotes
+
+on:
+  push:
+    branches: [main, master]
+    tags: ["v*"]
+  pull_request:
+  workflow_dispatch:
+
+permissions:
+  contents: read
+
+jobs:
+  build:
+    name: ${{ matrix.nome }}
+    strategy:
+      fail-fast: false
+      matrix:
+        include:
+          - nome: Linux
+            # Ubuntu 22.04 (glibc 2.35): o pacote roda nessa versão e em
+            # distribuições mais novas.
+            os: ubuntu-22.04
+            pacote: ProjectViewer-linux-x86_64.tar.gz
+          - nome: Windows
+            os: windows-latest
+            pacote: ProjectViewer-windows-x86_64.zip
+    runs-on: ${{ matrix.os }}
+
+    steps:
+      - uses: actions/checkout@v7
+
+      - uses: actions/setup-python@v7
+        with:
+          python-version: "3.12"
+          cache: pip
+
+      # JDK completo: os testes usam o Java para ler/gravar XML e o
+      # empacotamento usa o jlink para gerar o JRE reduzido que vai no pacote.
+      - uses: actions/setup-java@v6
+        with:
+          distribution: temurin
+          java-version: "21"
+
+      - name: Bibliotecas do sistema para o Qt (Linux)
+        if: runner.os == 'Linux'
+        run: |
+          sudo apt-get update
+          sudo apt-get install -y --no-install-recommends \
+            libegl1 libgl1 libfontconfig1 libdbus-1-3 libxkbcommon-x11-0 \
+            libxcb-cursor0 libxcb-icccm4 libxcb-keysyms1 libxcb-shape0 \
+            libxcb-xinerama0 libxcb-randr0 libxcb-render-util0 libxcb-image0
+
+      - name: Dependências
+        run: python -m pip install ".[dev]" pyinstaller
+
+      - name: Testes
+        env:
+          QT_QPA_PLATFORM: offscreen
+        run: python -m pytest -q
+
+      - name: Gerar e testar o pacote
+        if: github.event_name != 'pull_request'
+        run: python empacotar.py
+
+      - name: Publicar artefato
+        if: github.event_name != 'pull_request'
+        uses: actions/upload-artifact@v7
+        with:
+          path: dist/${{ matrix.pacote }}
+          archive: false
+          if-no-files-found: error
+
+  release:
+    name: Release
+    needs: build
+    if: startsWith(github.ref, 'refs/tags/v')
+    runs-on: ubuntu-latest
+    permissions:
+      contents: write
+    steps:
+      - uses: actions/download-artifact@v8
+        with:
+          path: dist
+          merge-multiple: true
+
+      - name: Criar Release com os pacotes
+        uses: softprops/action-gh-release@v3
+        with:
+          files: dist/*
+          generate_release_notes: true

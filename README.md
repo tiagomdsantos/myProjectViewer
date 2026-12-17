@@ -74,16 +74,65 @@ e por fim a detecção automática do JPype.
 
 ## Distribuição
 
-Para entregar sem exigir instalação de Python ou Java:
+Os pacotes levam o Python, o Qt e um Java Runtime reduzido. Quem usa só
+precisa descompactar e abrir o executável `ProjectViewer` (`ProjectViewer.exe`
+no Windows). Não é preciso instalar Python nem Java.
 
-1. Gere um JRE reduzido com `jlink` (cerca de 40 MB):
-   `jlink --add-modules java.base,java.xml,java.sql,java.desktop,java.logging --output jre`
-2. Empacote com PyInstaller, incluindo a pasta `jre/` e os jars do `mpxj`
-   (`--collect-data mpxj`), uma vez em cada sistema operacional (dá para
-   automatizar com GitHub Actions).
+### Gerar localmente
+
+```bash
+pip install -e '.[dev]' pyinstaller
+python empacotar.py
+```
+
+O script gera o executável com o PyInstaller (`--onedir`). Ele cria o JRE com
+o `jlink`, que exige um JDK 11+ no `PATH` ou em `JAVA_HOME`, e o coloca em
+`_internal/jre`. Depois roda o executável com `--autoteste` (abre a janela sem
+tela e grava e relê um XML pelo MPXJ) e compacta o resultado em
+`dist/ProjectViewer-<sistema>-<arquitetura>.tar.gz` (ou `.zip` no Windows).
+Sem JDK, use `python empacotar.py --jre /caminho/do/java`, que copia um Java já
+instalado (o pacote fica maior).
+
+### Pipeline (GitHub Actions)
+
+`.github/workflows/build.yml` roda em Linux (Ubuntu 22.04) e Windows:
+
+- **pull request**: só os testes;
+- **push na main/master ou execução manual**: testes e pacotes, que ficam
+  disponíveis em *Actions › execução › Artifacts*;
+- **tag `v*`**: além disso, cria uma Release com os dois pacotes anexados.
+
+```bash
+git tag v0.1.0
+git push origin v0.1.0
+```
+
+## Licenças
+
+As bibliotecas usadas pelo projeto e embutidas nos pacotes têm estas licenças:
+
+| Componente | Uso | Licença |
+|---|---|---|
+| [Qt](https://www.qt.io) / [PySide6](https://pypi.org/project/PySide6/) | interface gráfica | LGPL v3 |
+| [MPXJ](https://www.mpxj.org) | leitura e gravação dos arquivos do MS Project | LGPL v2.1 |
+| [JPype](https://github.com/jpype-project/jpype) | ponte entre Python e Java | Apache 2.0 |
+| [OpenJDK](https://openjdk.org) / [Eclipse Temurin](https://adoptium.net) | Java Runtime embutido | GPL v2 com Classpath Exception |
+| [Python](https://www.python.org) | interpretador embutido | PSF License |
+| [PyInstaller](https://pyinstaller.org) | empacotamento (só no build) | GPL v2 com exceção para o bootloader |
+
+As bibliotecas LGPL (Qt e MPXJ) ficam como arquivos separados dentro do pacote
+(`_internal/`), então podem ser substituídas por outras versões, como a LGPL
+exige. O JRE gerado pelo `jlink` traz os avisos legais do Java em
+`_internal/jre/legal/`. O MPXJ inclui outras bibliotecas Java (Apache POI, entre
+outras), cada uma com a própria licença, distribuídas junto com os jars dele.
 
 ## Próximos passos
 
 - Criar vínculos arrastando entre barras no Gantt
 - Calendário do arquivo (feriados, jornadas diferentes) no reagendamento
 - Calendários de trabalho, linha de base, colunas configuráveis, impressão/PDF
+
+---
+
+Microsoft e MS Project são marcas registradas da Microsoft Corporation. Este
+projeto não é afiliado, patrocinado ou endossado pela Microsoft.

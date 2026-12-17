@@ -35,8 +35,13 @@ _jvm_ready = False
 
 def _candidate_java_homes() -> list[Path]:
     homes: list[Path] = []
-    base = Path(getattr(sys, "_MEIPASS", Path(sys.argv[0]).resolve().parent))
-    homes.append(base / "jre")
+    # Distribuição (PyInstaller): jre/ dentro de _internal ou ao lado do executável.
+    if getattr(sys, "_MEIPASS", None):
+        homes.append(Path(sys._MEIPASS) / "jre")
+    if getattr(sys, "frozen", False):
+        homes.append(Path(sys.executable).resolve().parent / "jre")
+    else:
+        homes.append(Path(sys.argv[0]).resolve().parent / "jre")
     if os.environ.get("JAVA_HOME"):
         homes.append(Path(os.environ["JAVA_HOME"]))
     return homes
