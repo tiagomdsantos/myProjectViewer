@@ -1,0 +1,26 @@
+[build-system]
+requires = ["setuptools>=68"]
+build-backend = "setuptools.build_meta"
+
+[project]
+name = "projectviewer"
+version = "0.1.0"
+description = "Visualizador multiplataforma de arquivos do MS Project (.mpp)"
+readme = "README.md"
+requires-python = ">=3.10"
+dependencies = [
+    "PySide6>=6.6",
+    "mpxj>=13",
+]
+
+[project.optional-dependencies]
+dev = ["pytest"]
+
+[project.scripts]
+projectviewer = "projectviewer.__main__:main"
+
+[tool.setuptools.packages.find]
+where = ["src"]
+
+[tool.pytest.ini_options]
+testpaths = ["tests"]
